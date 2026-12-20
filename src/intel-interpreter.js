@@ -599,8 +599,8 @@ function detectCriticalAlerts(data, assessment) {
       category: 'system_risk',
       severity: 3,
       verified: 'CONFIRMED',
-      title: `Báo động đỏ hệ thống (${assessment.score} điểm)`,
-      text: `🔴 **[LEVEL 3 • CRITICAL]** **BÁO ĐỘNG ĐỎ HỆ THỐNG (${assessment.score} điểm):** ${assessment.impact}${activeLines ? `\n> ${activeLines}` : ''}`,
+      title: `Sự kiện đáng chú ý (${assessment.score} điểm)`,
+      text: `🔴 **[LEVEL 3 • CRITICAL]** **SỰ KIỆN ĐÁNG CHÚ Ý (${assessment.score} điểm):** ${assessment.impact}${activeLines ? `\n> ${activeLines}` : ''}`,
     });
   }
   if (typeof data.vix?.price === 'number' && data.vix.price > 25) {
