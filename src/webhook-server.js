@@ -4,11 +4,11 @@ const fs = require('fs');
 const path = require('path');
 const dataStore = require('./data-store');
 const githubNotifier = require('./github-notifier');
-const { getNewsSubscriptions, getFinanceSnapshot, saveFinanceSnapshot, logEvent, getRecentEvents } = require('./database');
+const { getNewsSubscriptions, getFinanceSnapshot, saveFinanceSnapshot, logEvent, getRecentEvents, getWeeklyEventStats } = require('./database');
 const { CHANNELS } = require('./config');
 const { buildNewsPayload } = require('../webhook-pusher');
-const { getActionButtons, getStatusActionButtons, buildAlertEmbed, buildApiStatusEmbed, buildSocialOsintEmbed } = require('./intel-interpreter');
-const { syncFinanceToTelegram, syncEmbedsToTelegram, sendTelegramAlerts, syncStatusToTelegram } = require('./telegram-bridge');
+const { getActionButtons, getStatusActionButtons, buildAlertEmbed, buildApiStatusEmbed, buildWeeklyStatsEmbed, buildSocialOsintEmbed } = require('./intel-interpreter');
+const { syncFinanceToTelegram, syncEmbedsToTelegram, sendTelegramAlerts, syncStatusToTelegram, syncWeeklyStatsToTelegram } = require('./telegram-bridge');
 const ai = require('./ai');
 
 const MAX_BODY_SIZE = 1024 * 1024;
@@ -389,6 +389,17 @@ async function dispatchNewAlerts(client, alerts) {
   }
 }
 
+async function refreshWeeklyStats(client) {
+  const stats = await getWeeklyEventStats(7).catch(() => null);
+  if (!stats) return;
+  const embed = buildWeeklyStatsEmbed(stats);
+  await upsertChannelMessage(client, CHANNELS.ANNOUNCE, 'weekly_stats', {
+    content: '',
+    embeds: [embed],
+  }).catch(e => console.error('Weekly stats update error:', e.message));
+  syncWeeklyStatsToTelegram(embed).catch(() => {});
+}
+
 async function handleIntelWebhook(client, data) {
   const { content, embeds, alerts, raw, channel } = data;
   if (!content && !embeds?.length) throw new Error('Need content or embeds');
@@ -414,6 +425,7 @@ async function handleIntelWebhook(client, data) {
     await upsertChannelMessage(client, target, 'intel', payload);
   }
   await dispatchNewAlerts(client, alerts).catch(e => console.error('Alert dispatch error:', e.message));
+  await refreshWeeklyStats(client).catch(() => {});
   const statusEmbed = buildApiStatusEmbed(dataStore, raw);
   await upsertChannelMessage(client, CHANNELS.ANNOUNCE, 'bot_status_apis', {
     content: '',
@@ -435,3 +447,4 @@ async function handleIntelWebhook(client, data) {
 }
 
 module.exports.upsertChannelMessage = upsertChannelMessage;
+module.exports.refreshWeeklyStats = refreshWeeklyStats;

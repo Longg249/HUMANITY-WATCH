@@ -72,7 +72,7 @@ const { CHANNELS, formatDateTime } = require('./src/config');
 const { initLang } = require('./src/i18n');
 const { printStartupDashboard } = require('./src/console-dashboard');
 const { buildApiStatusEmbed, getStatusActionButtons } = require('./src/intel-interpreter');
-const { upsertChannelMessage } = require('./src/webhook-server');
+const { upsertChannelMessage, refreshWeeklyStats } = require('./src/webhook-server');
 const { startTelegramCallbackListener } = require('./src/telegram-bridge');
 const { pushAll } = require('./webhook-pusher');
 const { commands, deployCommands } = require('./deploy-commands');
@@ -180,7 +180,9 @@ client.once(Events.ClientReady, async c => {
         }
       };
       addTimeout(refreshBotStatus, 15000);
+      addTimeout(() => refreshWeeklyStats(client).catch(() => {}), 20000);
       addTimer(refreshBotStatus, 1800000);
+      addTimer(() => refreshWeeklyStats(client).catch(() => {}), 6 * 60 * 60 * 1000);
       addTimer(async () => {
         try {
           await announceChannel.send(`💚 **System Healthy** — Uptime: \`${Math.floor(process.uptime() / 3600)}h\` | ${formatDateTime()}`);

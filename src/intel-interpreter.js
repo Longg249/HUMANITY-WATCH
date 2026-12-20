@@ -906,6 +906,47 @@ function buildApiStatusEmbed(dataStore, rawOverride = null) {
     .setTimestamp();
 }
 
+function buildWeeklyStatsEmbed(stats, lang = getLang()) {
+  const s = stats || { days: 7, total: 0, uniqueEvents: 0, bySeverity: [], byCategory: [], topEvents: [] };
+  const sevMap = { 3: 0, 2: 0, 1: 0 };
+  for (const r of s.bySeverity) sevMap[Number(r.severity)] = Number(r.cnt || 0);
+
+  const catLabels = {
+    earthquake: t('Động đất', 'Earthquake', lang),
+    military: t('Quân sự', 'Military', lang),
+    aviation: t('Hàng không', 'Aviation', lang),
+    space_weather: t('Bão từ', 'Space Weather', lang),
+    infra: t('Hạ tầng mạng', 'Network Infra', lang),
+    disaster: t('Thảm họa', 'Disaster', lang),
+    macro: t('Vĩ mô', 'Macro', lang),
+    system_risk: t('Rủi ro hệ thống', 'System Risk', lang),
+  };
+
+  const catLine = s.byCategory.length > 0
+    ? s.byCategory.map(c => `• **${catLabels[c.category] || c.category}:** \`${c.cnt}\``).join(' · ')
+    : t('*Chưa có sự kiện nào trong 7 ngày qua*', '*No events logged in the past 7 days*', lang);
+
+  const topLines = s.topEvents.length > 0
+    ? s.topEvents.map(e => {
+      const icon = e.severity >= 3 ? '🔴' : e.severity === 2 ? '🟡' : '🔵';
+      const ts = e.last_at ? `<t:${Math.floor(e.last_at / 1000)}:R>` : '';
+      return `> ${icon} **${e.title}** ${ts}`;
+    }).join('\n')
+    : t('> *Chưa có sự kiện nổi bật*', '> *No notable events yet*', lang);
+
+  return new EmbedBuilder()
+    .setColor(sevMap[3] > 0 ? 0xe74c3c : sevMap[2] > 0 ? 0xf1c40f : 0x2ecc71)
+    .setTitle(t(`📊 THỐNG KÊ SỰ KIỆN ${s.days} NGÀY QUA (#bot-status)`, `📊 ${s.days}-DAY EVENT STATISTICS (#bot-status)`, lang))
+    .setDescription([
+      `📌 **${t('Tổng quan', 'Overview', lang)}:** \`${s.uniqueEvents}\` ${t('sự kiện riêng biệt', 'unique events', lang)} (\`${s.total}\` ${t('lượt ghi nhận/cập nhật', 'updates logged', lang)})`,
+      `🚦 **${t('Theo mức độ', 'By Severity', lang)}:** 🔴 Critical \`${sevMap[3]}\` · 🟡 Warning \`${sevMap[2]}\` · 🔵 Info \`${sevMap[1]}\``,
+      `🗂️ **${t('Theo nhóm', 'By Category', lang)}:**\n${catLine}`,
+      `🔥 **${t('Sự kiện đáng chú ý nhất', 'Top Notable Events', lang)}:**\n${topLines}`,
+    ].join('\n\n'))
+    .setFooter({ text: `HUMANITY-WATCH • ${t('Cập nhật', 'Updated', lang)} ${formatDateTime()}` })
+    .setTimestamp();
+}
+
 function buildSocialOsintEmbed(osintFeed) {
   const items = osintFeed?.items || [];
   const lines = items.length > 0
@@ -940,6 +981,7 @@ module.exports = {
   detectCriticalAlerts,
   buildAlertEmbed,
   buildApiStatusEmbed,
+  buildWeeklyStatsEmbed,
   buildSocialOsintEmbed,
   formatMacroMessage,
   formatIntelMessage,

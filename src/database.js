@@ -113,6 +113,24 @@ module.exports = {
     const safeLimit = Math.min(Math.max(1, Number(limit) || 100), 500);
     return all('SELECT event_id, category, severity, verified, title, details, lat, lon, created_at FROM event_logs ORDER BY created_at DESC LIMIT ?', [safeLimit]);
   },
+  getWeeklyEventStats: async (days = 7) => {
+    await init;
+    const since = Date.now() - Math.max(1, Number(days) || 7) * 86400000;
+    const [totals, bySeverity, byCategory, topEvents] = await Promise.all([
+      get('SELECT COUNT(*) AS total, COUNT(DISTINCT event_id) AS uniqueEvents FROM event_logs WHERE created_at >= ?', [since]),
+      all('SELECT severity, COUNT(*) AS cnt FROM event_logs WHERE created_at >= ? GROUP BY severity ORDER BY severity DESC', [since]),
+      all('SELECT category, COUNT(DISTINCT event_id) AS cnt FROM event_logs WHERE created_at >= ? GROUP BY category ORDER BY cnt DESC LIMIT 6', [since]),
+      all('SELECT event_id, category, severity, verified, title, MAX(created_at) AS last_at FROM event_logs WHERE created_at >= ? GROUP BY event_id ORDER BY severity DESC, last_at DESC LIMIT 4', [since]),
+    ]);
+    return {
+      days: Number(days) || 7,
+      total: Number(totals?.total || 0),
+      uniqueEvents: Number(totals?.uniqueEvents || 0),
+      bySeverity: bySeverity || [],
+      byCategory: byCategory || [],
+      topEvents: topEvents || [],
+    };
+  },
   ready: init,
   run,
   all,

@@ -217,6 +217,17 @@ async function syncStatusToTelegram(statusEmbed) {
   });
 }
 
+async function syncWeeklyStatsToTelegram(statsEmbed) {
+  if (!statsEmbed) return;
+  const e = statsEmbed?.data || statsEmbed;
+  const title = e.title ? `<b>${escapeHtml(e.title)}</b>\n\n` : '';
+  const footer = e.footer?.text ? `\n\n<i>${escapeHtml(e.footer.text)}</i>` : '';
+  const html = `${title}${discordToTelegramHtml(e.description || '')}${footer}`;
+  await upsertTelegramSlot('weekly_stats', html, 'bot_status', 'summary', false).catch(err => {
+    console.error('Telegram weekly_stats error:', err.response?.data?.description || err.message);
+  });
+}
+
 function startTelegramCallbackListener(dataStore) {
   const { token } = getTelegramConfig();
   if (!token) return () => {};
@@ -385,5 +396,6 @@ module.exports = {
   syncEmbedsToTelegram,
   syncFinanceToTelegram,
   syncStatusToTelegram,
+  syncWeeklyStatsToTelegram,
   startTelegramCallbackListener,
 };
