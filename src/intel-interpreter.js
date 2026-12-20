@@ -279,6 +279,17 @@ function buildMacroEmbed(data, assessment, lang = getLang()) {
     ].join('\n\n'));
   }
 
+  if (data.polymarket?.top?.length > 0) {
+    const pLines = data.polymarket.top.map(p => {
+      const q = p.title.length > 52 ? p.title.slice(0, 49) + '...' : p.title;
+      return `• [${q}](${p.url}): \`${p.prob}%\` *(Vol 24h: $${p.vol24h.toLocaleString('en-US')})*`;
+    });
+    sections.push([
+      `### 🎲 [DỰ ĐOÁN TIỀN THẬT (POLYMARKET)](https://polymarket.com/)`,
+      ...pLines,
+    ].join('\n\n'));
+  }
+
   sections.push([
     `### 🎯 ĐIỂM RỦI RO TỔNG HỢP: ${assessment.level} (${assessment.score} điểm)`,
     `> 💡 ${assessment.impact}`,
@@ -501,6 +512,14 @@ function buildIntelEmbeds(data, assessment, lang = getLang()) {
     const vnNote = typeof data.outages.vnCount7d === 'number' ? ` · Việt Nam (7 ngày): \`${data.outages.vnCount7d}\`` : '';
     geoLines.push(`${data.outages.count > 0 || data.outages.vnCount7d > 0 ? '🔴' : '🟢'} **[Cloudflare Radar (Sự cố mạng)](https://radar.cloudflare.com/):** Toàn cầu (24h): \`${data.outages.count}\`${vnNote}`);
   }
+  if (data.cloudStatus) {
+    const cs = data.cloudStatus;
+    const cIcon = cs.incidents.length > 0 ? '🟡' : '🟢';
+    const detail = cs.incidents.length > 0
+      ? cs.incidents.map(i => `[${i.name}](${i.page}) (${i.indicator})`).join(' · ')
+      : `${cs.okCount}/${cs.total} ổn định (OpenAI · Claude · GitHub · Cloudflare)`;
+    geoLines.push(`${cIcon} **[Hạ tầng AI & Cloud](https://www.githubstatus.com/):** ${detail}`);
+  }
   if (data.firms) {
     geoLines.push(`🔥 **[Điểm nóng nhiệt (NASA FIRMS 24h)](https://firms.modaps.eosdis.nasa.gov/map/):** \`${data.firms.count24h.toLocaleString('en-US')}\` điểm`);
   }
@@ -525,6 +544,7 @@ function buildIntelEmbeds(data, assessment, lang = getLang()) {
     const parts = [
       c.co2Ppm ? `CO₂ \`${c.co2Ppm} ppm\`` : null,
       c.tempAnomaly ? `Nhiệt độ \`+${c.tempAnomaly}°C\`` : null,
+      c.arcticAreaM ? `Băng Bắc Cực \`${c.arcticAreaM}M km²\` (${Number(c.arcticAnom) >= 0 ? '+' : ''}${c.arcticAnom})` : null,
       c.co2Date ? `*(${c.co2Date})*` : null,
     ].filter(Boolean).join(' · ');
     popLines.push(`• **[Khí hậu (NOAA/NASA)](https://climate.nasa.gov/):** ${parts}`);
@@ -711,6 +731,17 @@ function detectCriticalAlerts(data, assessment) {
       text: `🌐 **[LEVEL 2 • WARNING]** **Cloudflare Radar:** Phát hiện \`${data.outages.count}\` sự cố mạng lớn.`,
     });
   }
+  for (const inc of (data.cloudStatus?.incidents || [])) {
+    alerts.push({
+      eventId: `cloud:${inc.name.toLowerCase()}:${dayKey}`,
+      key: `cloud:${inc.name.toLowerCase()}:${inc.indicator}:${dayKey}`,
+      category: 'infra',
+      severity: inc.indicator === 'critical' || inc.indicator === 'major' ? 3 : 2,
+      verified: 'CONFIRMED (Statuspage)',
+      title: `Sự cố ${inc.name} (${inc.indicator})`,
+      text: `⚠️ **[LEVEL ${inc.indicator === 'critical' || inc.indicator === 'major' ? '3 • CRITICAL' : '2 • WARNING'}]** **[Hạ tầng ${inc.name}](${inc.page}):** \`${inc.indicator.toUpperCase()}\` — ${inc.description}`,
+    });
+  }
   for (const e of (data.gdacs?.redEvents || [])) {
     alerts.push({
       eventId: `gdacs:${e.link || e.title}`,
@@ -880,6 +911,8 @@ function buildApiStatusEmbed(dataStore, rawOverride = null) {
     ['Volcanoes', () => Boolean(raw?.volcanoes)],
     ['NEO', () => Boolean(raw?.neo)],
     ['VN_AQI', () => Boolean(raw?.vnAqi)],
+    ['CloudStatus', () => Boolean(raw?.cloudStatus)],
+    ['Polymarket', () => Boolean(raw?.polymarket)],
   ];
 
   const apiLine = raw

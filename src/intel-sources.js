@@ -880,17 +880,23 @@ async function fetchDEFCON() {
 
 async function fetchClimate() {
   try {
-    const [co2Res, tempRes] = await Promise.allSettled([
+    const [co2Res, tempRes, arcticRes] = await Promise.allSettled([
       http.get('https://global-warming.org/api/co2-api', { timeout: 8000 }),
       http.get('https://global-warming.org/api/temperature-api', { timeout: 8000 }),
+      http.get('https://global-warming.org/api/arctic-api', { timeout: 8000 }),
     ]);
     const co2 = co2Res.status === 'fulfilled' ? co2Res.value.data?.co2?.slice(-1)[0] : null;
     const temp = tempRes.status === 'fulfilled' ? tempRes.value.data?.result?.slice(-1)[0] : null;
-    if (!co2 && !temp) return null;
+    const arcticObj = arcticRes.status === 'fulfilled' && arcticRes.value.data?.arcticData?.data
+      ? Object.values(arcticRes.value.data.arcticData.data).slice(-1)[0]
+      : null;
+    if (!co2 && !temp && !arcticObj) return null;
     return {
       co2Ppm: co2?.cycle ? Number(co2.cycle).toFixed(2) : null,
       co2Date: co2 ? `${co2.day}/${co2.month}/${co2.year}` : null,
       tempAnomaly: temp?.station ? Number(temp.station).toFixed(2) : (temp?.land ? Number(temp.land).toFixed(2) : null),
+      arcticAreaM: typeof arcticObj?.value === 'number' ? arcticObj.value.toFixed(2) : null,
+      arcticAnom: typeof arcticObj?.anom === 'number' ? arcticObj.anom.toFixed(2) : null,
     };
   } catch (e) {
     console.error('⚠️ Lỗi lấy Climate (global-warming):', e.message);
@@ -999,8 +1005,76 @@ async function fetchVNAirQuality() {
   }
 }
 
+async function fetchCloudStatus() {
+  const targets = [
+    { name: 'OpenAI', url: 'https://status.openai.com/api/v2/status.json', page: 'https://status.openai.com/' },
+    { name: 'Claude', url: 'https://status.anthropic.com/api/v2/status.json', page: 'https://status.anthropic.com/' },
+    { name: 'GitHub', url: 'https://www.githubstatus.com/api/v2/status.json', page: 'https://www.githubstatus.com/' },
+    { name: 'Cloudflare', url: 'https://www.cloudflarestatus.com/api/v2/status.json', page: 'https://www.cloudflarestatus.com/' },
+  ];
+  const results = await Promise.allSettled(
+    targets.map(t => http.get(t.url, { timeout: 6000 }).then(r => ({
+      name: t.name,
+      page: t.page,
+      indicator: String(r.data?.status?.indicator || 'none').toLowerCase(),
+      description: String(r.data?.status?.description || 'Operational'),
+    })))
+  );
+  const services = results
+    .filter(r => r.status === 'fulfilled')
+    .map(r => r.value);
+  if (services.length === 0) return null;
+  const incidents = services.filter(s => s.indicator !== 'none');
+  return {
+    total: services.length,
+    okCount: services.length - incidents.length,
+    incidents,
+    services,
+  };
+}
+
+async function fetchPolymarket() {
+  try {
+    const [geoRes, finRes] = await Promise.allSettled([
+      http.get('https://gamma-api.polymarket.com/events?tag_slug=geopolitics&active=true&closed=false&order=volume24hr&ascending=false&limit=6', { timeout: 8000 }),
+      http.get('https://gamma-api.polymarket.com/events?tag_slug=finance&active=true&closed=false&order=volume24hr&ascending=false&limit=6', { timeout: 8000 }),
+    ]);
+    const rawList = [
+      ...(geoRes.status === 'fulfilled' && Array.isArray(geoRes.value.data) ? geoRes.value.data : []),
+      ...(finRes.status === 'fulfilled' && Array.isArray(finRes.value.data) ? finRes.value.data : []),
+    ];
+    const picked = [];
+    const seen = new Set();
+    for (const ev of rawList) {
+      if (!ev?.title || !ev?.slug || seen.has(ev.slug)) continue;
+      const m = Array.isArray(ev.markets) && ev.markets.length === 1 ? ev.markets[0] : null;
+      if (!m || !m.outcomePrices) continue;
+      let yesProb = null;
+      try {
+        const prices = typeof m.outcomePrices === 'string' ? JSON.parse(m.outcomePrices) : m.outcomePrices;
+        if (Array.isArray(prices) && prices.length > 0) {
+          yesProb = Math.round(Number(prices[0]) * 1000) / 10;
+        }
+      } catch (_) {}
+      if (yesProb === null || isNaN(yesProb)) continue;
+      seen.add(ev.slug);
+      picked.push({
+        title: String(ev.title).trim(),
+        prob: yesProb,
+        vol24h: Math.round(Number(ev.volume24hr || 0)),
+        url: `https://polymarket.com/event/${ev.slug}`,
+      });
+    }
+    picked.sort((a, b) => b.vol24h - a.vol24h);
+    return picked.length > 0 ? { top: picked.slice(0, 3) } : null;
+  } catch (e) {
+    console.error('⚠️ Lỗi lấy Polymarket:', e.message);
+    return null;
+  }
+}
+
 async function collectMacroAndIntel() {
-  const [vix, usgs, kp, iss, e4b, milAir, csg, gpsjam, aiWatch, cisaKev, launches, missileWatch, gdacs, fred, outages, firms, opensky, osintFeed, defcon, climate, unhcr, who, volcanoes, neo, vnAqi] = await Promise.all([
+  const [vix, usgs, kp, iss, e4b, milAir, csg, gpsjam, aiWatch, cisaKev, launches, missileWatch, gdacs, fred, outages, firms, opensky, osintFeed, defcon, climate, unhcr, who, volcanoes, neo, vnAqi, cloudStatus, polymarket] = await Promise.all([
     fetchVIX(),
     fetchUSGS(),
     fetchNOAAKp(),
@@ -1026,6 +1100,8 @@ async function collectMacroAndIntel() {
     fetchVolcanoes(),
     fetchNEO(),
     fetchVNAirQuality(),
+    fetchCloudStatus(),
+    fetchPolymarket(),
   ]);
 
   const raw = {
@@ -1056,6 +1132,8 @@ async function collectMacroAndIntel() {
     volcanoes,
     neo,
     vnAqi,
+    cloudStatus,
+    polymarket,
   };
 
   const assessment = scoreIndicators(raw);
@@ -1097,5 +1175,7 @@ module.exports = {
   fetchVolcanoes,
   fetchNEO,
   fetchVNAirQuality,
+  fetchCloudStatus,
+  fetchPolymarket,
   collectMacroAndIntel,
 };

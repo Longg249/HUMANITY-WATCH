@@ -4,8 +4,9 @@ const fs = require('fs');
 const path = require('path');
 const dataStore = require('./data-store');
 const githubNotifier = require('./github-notifier');
+const { EmbedBuilder } = require('discord.js');
 const { getNewsSubscriptions, getFinanceSnapshot, saveFinanceSnapshot, logEvent, getRecentEvents, getWeeklyEventStats } = require('./database');
-const { CHANNELS } = require('./config');
+const { CHANNELS, TIMEZONE, formatDate } = require('./config');
 const { buildNewsPayload } = require('../webhook-pusher');
 const { getActionButtons, getStatusActionButtons, buildAlertEmbed, buildApiStatusEmbed, buildWeeklyStatsEmbed, buildSocialOsintEmbed } = require('./intel-interpreter');
 const { syncFinanceToTelegram, syncEmbedsToTelegram, sendTelegramAlerts, syncStatusToTelegram, syncWeeklyStatsToTelegram } = require('./telegram-bridge');
@@ -400,6 +401,62 @@ async function refreshWeeklyStats(client) {
   syncWeeklyStatsToTelegram(embed).catch(() => {});
 }
 
+async function runDailyBriefing(client, dataStore) {
+  if (!process.env.GEMINI_API_KEY) return false;
+  const now = new Date();
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    hour12: false,
+  }).formatToParts(now);
+  const getP = t => parts.find(p => p.type === t)?.value;
+  const hour = Number(getP('hour'));
+  const dateKey = `${getP('year')}-${getP('month')}-${getP('day')}`;
+  if (hour !== 8) return false;
+
+  const saved = await getFinanceSnapshot('briefing:daily').catch(() => null);
+  if (saved?.dateKey === dateKey) return false;
+
+  const [stats24h, snap] = await Promise.all([
+    getWeeklyEventStats(1).catch(() => null),
+    Promise.resolve(dataStore.getSnapshotSummary()),
+  ]);
+
+  const prompt =
+    `Hãy viết Bản tin Sáng ngắn gọn (4-5 gạch đầu dòng bằng tiếng Việt) cho ngày ${formatDate(now)} dựa trên:\n` +
+    `1) Sự kiện 24h qua: ${JSON.stringify(stats24h || {})}\n` +
+    `2) Dữ liệu Tài chính / Vĩ mô / OSINT mới nhất: ${JSON.stringify(snap).slice(0, 3000)}\n` +
+    `Nêu rõ điểm nóng địa chính trị, thiên tai (nếu có) và tác động tới USD, Vàng, Crypto, Xăng dầu.`;
+
+  const summary = await ai.askAI('system:briefing', prompt, {
+    systemInstruction: 'Bạn là biên tập viên bản tin sáng của HUMANITY-WATCH. Viết súc tích, rõ ràng, chuyên nghiệp.',
+  });
+
+  const embed = new EmbedBuilder()
+    .setColor(0x3498db)
+    .setTitle(`🌅 BẢN TIN SÁNG HUMANITY-WATCH (${formatDate(now)})`)
+    .setDescription(String(summary).slice(0, 4000))
+    .setFooter({ text: 'HUMANITY-WATCH • Daily 08:00 AI Briefing' })
+    .setTimestamp();
+
+  const alertChannel = await client.channels.fetch(CHANNELS.ALERTS).catch(() => null);
+  if (alertChannel) {
+    await alertChannel.send({ embeds: [embed] }).catch(() => {});
+  }
+  await sendTelegramAlerts([{
+    eventId: `briefing:${dateKey}`,
+    key: `briefing:${dateKey}`,
+    severity: 1,
+    text: `🌅 **BẢN TIN SÁNG (${formatDate(now)})**\n\n${summary}`,
+  }]).catch(() => {});
+
+  await saveFinanceSnapshot('briefing:daily', { dateKey }).catch(() => {});
+  return true;
+}
+
 async function handleIntelWebhook(client, data) {
   const { content, embeds, alerts, raw, channel } = data;
   if (!content && !embeds?.length) throw new Error('Need content or embeds');
@@ -448,3 +505,4 @@ async function handleIntelWebhook(client, data) {
 
 module.exports.upsertChannelMessage = upsertChannelMessage;
 module.exports.refreshWeeklyStats = refreshWeeklyStats;
+module.exports.runDailyBriefing = runDailyBriefing;
