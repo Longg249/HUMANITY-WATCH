@@ -866,10 +866,14 @@ async function fetchDEFCON() {
     const level = Number(m[1]);
     const codeName = (m[2] || DEFCON_NAMES[level] || '').trim();
     const descMatch = text.match(new RegExp(`DEFCON\\s*${level}\\s*\\([^)]+\\):\\s*([^.]+)`, 'i'));
+    const driverMatch = text.match(/Primary driver:\s*([^<\n]+?)(?:\s+Market signals:|\s+Rapid Alerts|$)/i);
+    const decodeEnt = (s) => String(s || '').replace(/&amp;/g, '&').replace(/&#039;/g, "'").replace(/&quot;/g, '"').trim();
+    const driver = driverMatch ? decodeEnt(driverMatch[1]).slice(0, 140) : null;
     return {
       level,
       codeName: codeName || DEFCON_NAMES[level] || '',
       summary: descMatch ? descMatch[1].trim() : null,
+      driver,
       url: 'https://www.defconlevel.com/current-level.php',
     };
   } catch (e) {

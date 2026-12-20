@@ -351,7 +351,8 @@ function buildIntelEmbeds(data, assessment, lang = getLang()) {
     const d = data.defcon;
     const dIcon = d.level <= 2 ? '🔴' : d.level === 3 ? '🟡' : '🟢';
     const dInfo = [d.codeName ? `*${d.codeName}*` : null, d.summary || null].filter(Boolean).join(' — ');
-    strategicLines.push(`${dIcon} **[DEFCON (OSINT Estimate)](${d.url}):** \`DEFCON ${d.level}\`${dInfo ? ` (${dInfo})` : ''}`);
+    const driverLine = d.driver ? `\n> ${t('Nguyên nhân', 'Primary driver', lang)}: **${d.driver}**` : '';
+    strategicLines.push(`${dIcon} **[DEFCON (OSINT Estimate)](${d.url}):** \`DEFCON ${d.level}\`${dInfo ? ` (${dInfo})` : ''}${driverLine}`);
   }
   if (data.milAir) {
     const e6Links = fmtAircraftLinks(data.milAir.e6bAircraft, data.milAir.e6bCallsigns, 2);
@@ -637,14 +638,15 @@ function detectCriticalAlerts(data, assessment) {
   if (typeof data.defcon?.level === 'number' && data.defcon.level <= 3) {
     const d = data.defcon;
     const sev = d.level <= 2 ? 3 : 2;
+    const driverNote = d.driver ? `\n> Nguyên nhân: **${d.driver}**` : '';
     alerts.push({
       eventId: 'defcon:osint',
-      key: `defcon:osint:${d.level}`,
+      key: `defcon:osint:${d.level}:${d.driver || ''}`,
       category: 'military',
       severity: sev,
       verified: 'OSINT Estimate (defconlevel.com)',
-      title: `DEFCON ${d.level} (${d.codeName || 'OSINT'})`,
-      text: `${sev === 3 ? '🔴 **[LEVEL 3 • CRITICAL]**' : '🟡 **[LEVEL 2 • WARNING]**'} [**DEFCON (OSINT Estimate)**](${d.url}): \`DEFCON ${d.level}\`${d.codeName ? ` (*${d.codeName}*)` : ''}${d.summary ? ` — ${d.summary}` : ''}`,
+      title: `DEFCON ${d.level} (${d.codeName || 'OSINT'})${d.driver ? ` — ${d.driver}` : ''}`,
+      text: `${sev === 3 ? '🔴 **[LEVEL 3 • CRITICAL]**' : '🟡 **[LEVEL 2 • WARNING]**'} **[DEFCON (OSINT Estimate)](${d.url}):** \`DEFCON ${d.level}\`${d.codeName ? ` (*${d.codeName}*)` : ''}${d.summary ? ` — ${d.summary}` : ''}${driverNote}`,
     });
   }
   if (typeof data.e4b?.count === 'number' && data.e4b.count >= 2) {
