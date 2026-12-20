@@ -591,14 +591,16 @@ function detectCriticalAlerts(data, assessment) {
   const dayKey = new Date().toISOString().slice(0, 10);
 
   if (assessment?.score >= 6) {
+    const active = (assessment.signals || []).filter(s => s.pts > 0);
+    const activeLines = active.map(s => `${s.status} **${s.name} (+${s.pts}đ):** ${s.note}`).join('\n> ');
     alerts.push({
       eventId: `score-red:${dayKey}`,
-      key: `score-red:${dayKey}:${assessment.score}`,
+      key: `score-red:${dayKey}:${assessment.score}:${active.map(s => s.name).join(',')}`,
       category: 'system_risk',
       severity: 3,
       verified: 'CONFIRMED',
       title: `Báo động đỏ hệ thống (${assessment.score} điểm)`,
-      text: `🔴 **[LEVEL 3 • CRITICAL]** **BÁO ĐỘNG ĐỎ HỆ THỐNG (${assessment.score} điểm):** ${assessment.impact}`,
+      text: `🔴 **[LEVEL 3 • CRITICAL]** **BÁO ĐỘNG ĐỎ HỆ THỐNG (${assessment.score} điểm):** ${assessment.impact}${activeLines ? `\n> ${activeLines}` : ''}`,
     });
   }
   if (typeof data.vix?.price === 'number' && data.vix.price > 25) {
