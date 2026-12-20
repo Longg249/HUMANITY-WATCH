@@ -6,10 +6,10 @@ const dataStore = require('./data-store');
 const githubNotifier = require('./github-notifier');
 const { EmbedBuilder } = require('discord.js');
 const { getNewsSubscriptions, getFinanceSnapshot, saveFinanceSnapshot, logEvent, getRecentEvents, getWeeklyEventStats } = require('./database');
-const { CHANNELS, TIMEZONE, formatDate } = require('./config');
+const { CHANNELS, TIMEZONE, formatDate, formatDateTime } = require('./config');
 const { buildNewsPayload } = require('../webhook-pusher');
 const { getActionButtons, getStatusActionButtons, buildAlertEmbed, buildApiStatusEmbed, buildWeeklyStatsEmbed, buildSocialOsintEmbed } = require('./intel-interpreter');
-const { syncFinanceToTelegram, syncEmbedsToTelegram, sendTelegramAlerts, syncStatusToTelegram, syncWeeklyStatsToTelegram } = require('./telegram-bridge');
+const { syncFinanceToTelegram, syncEmbedsToTelegram, sendTelegramAlerts, syncStatusToTelegram, syncWeeklyStatsToTelegram, syncBriefingToTelegram } = require('./telegram-bridge');
 const ai = require('./ai');
 
 const MAX_BODY_SIZE = 1024 * 1024;
@@ -387,7 +387,68 @@ async function dispatchNewAlerts(client, alerts) {
         lon: a.lon ?? null,
       }) + '\n');
     } catch (_) {}
+
+    await appendIntradayBriefingEvent(client, a).catch(() => {});
   }
+}
+
+function getLocalClock(now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(now);
+  const getP = t => parts.find(p => p.type === t)?.value;
+  return {
+    hour: Number(getP('hour')),
+    dateKey: `${getP('year')}-${getP('month')}-${getP('day')}`,
+    timeStr: `${getP('hour')}:${getP('minute')}:${getP('second')}`,
+    unix: Math.floor(now.getTime() / 1000),
+  };
+}
+
+async function appendIntradayBriefingEvent(client, alert) {
+  if (!alert?.title && !alert?.text) return;
+  const { dateKey, timeStr, unix } = getLocalClock();
+  const snapKey = `briefing:intraday:${dateKey}`;
+  const state = (await getFinanceSnapshot(snapKey).catch(() => null)) || { items: [] };
+  if (state.items.some(x => x.key === alert.key)) return;
+
+  const icon = (alert.severity || 2) >= 3 ? '🔴' : alert.severity === 2 ? '🟡' : '🔵';
+  const title = alert.title || String(alert.text).replace(/\n[\s\S]*/, '').slice(0, 100);
+  const vTag = alert.verified ? ` (${alert.verified})` : '';
+  state.items.push({
+    key: alert.key,
+    unix,
+    timeStr,
+    lineDiscord: `• <t:${unix}:T> (<t:${unix}:R>) ${icon} **${title}**${vTag}`,
+    lineTg: `• \`${timeStr}\` ${icon} **${title}**${vTag}`,
+  });
+  if (state.items.length > 30) state.items = state.items.slice(-30);
+  await saveFinanceSnapshot(snapKey, state).catch(() => {});
+
+  const headerTitle = `📌 DIỄN BIẾN TRONG NGÀY (${formatDate()})`;
+  const discordDesc = state.items.map(x => x.lineDiscord).join('\n').slice(0, 4000);
+  const tgBody = state.items.map(x => x.lineTg).join('\n').slice(0, 3900);
+
+  if (CHANNELS.DAILY_BRIEFING && client) {
+    const embed = new EmbedBuilder()
+      .setColor(0xf1c40f)
+      .setTitle(headerTitle)
+      .setDescription(discordDesc)
+      .setFooter({ text: `HUMANITY-WATCH • Cập nhật ${formatDateTime()}` })
+      .setTimestamp();
+    await upsertChannelMessage(client, CHANNELS.DAILY_BRIEFING, `briefing_intraday:${dateKey}`, {
+      content: '',
+      embeds: [embed],
+    }).catch(e => console.error('Intraday briefing error:', e.message));
+  }
+  await syncBriefingToTelegram(`briefing_intraday:${dateKey}`, headerTitle, tgBody, true).catch(() => {});
 }
 
 async function refreshWeeklyStats(client) {
@@ -404,56 +465,54 @@ async function refreshWeeklyStats(client) {
 async function runDailyBriefing(client, dataStore) {
   if (!process.env.GEMINI_API_KEY) return false;
   const now = new Date();
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: TIMEZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    hour12: false,
-  }).formatToParts(now);
-  const getP = t => parts.find(p => p.type === t)?.value;
-  const hour = Number(getP('hour'));
-  const dateKey = `${getP('year')}-${getP('month')}-${getP('day')}`;
-  if (hour !== 8) return false;
+  const { hour, dateKey } = getLocalClock(now);
+  if (hour !== 8 && hour !== 22) return false;
 
-  const saved = await getFinanceSnapshot('briefing:daily').catch(() => null);
-  if (saved?.dateKey === dateKey) return false;
+  const isMorning = hour === 8;
+  const slot = isMorning ? 'morning' : 'evening';
+  const snapKey = `briefing:${slot}:${dateKey}`;
+  const saved = await getFinanceSnapshot(snapKey).catch(() => null);
+  if (saved?.done) return false;
 
-  const [stats24h, snap] = await Promise.all([
+  const [stats24h, intraday, snap] = await Promise.all([
     getWeeklyEventStats(1).catch(() => null),
+    getFinanceSnapshot(`briefing:intraday:${dateKey}`).catch(() => null),
     Promise.resolve(dataStore.getSnapshotSummary()),
   ]);
 
-  const prompt =
-    `Hãy viết Bản tin Sáng ngắn gọn (4-5 gạch đầu dòng bằng tiếng Việt) cho ngày ${formatDate(now)} dựa trên:\n` +
-    `1) Sự kiện 24h qua: ${JSON.stringify(stats24h || {})}\n` +
-    `2) Dữ liệu Tài chính / Vĩ mô / OSINT mới nhất: ${JSON.stringify(snap).slice(0, 3000)}\n` +
-    `Nêu rõ điểm nóng địa chính trị, thiên tai (nếu có) và tác động tới USD, Vàng, Crypto, Xăng dầu.`;
+  const intradayList = (intraday?.items || []).map(x => `${x.timeStr}: ${x.lineTg}`).join('\n');
+  const prompt = isMorning
+    ? `Hãy viết Tóm tắt Đầu ngày (${formatDate(now)} - 08:00) trong 4-5 gạch đầu dòng tiếng Việt dựa trên:\n` +
+      `1) Sự kiện 24h qua: ${JSON.stringify(stats24h || {})}\n` +
+      `2) Dữ liệu Tài chính / Vĩ mô / OSINT mới nhất: ${JSON.stringify(snap).slice(0, 3000)}\n` +
+      `Nêu rõ điểm nóng địa chính trị, thiên tai và tác động tới USD, Vàng, Crypto, Xăng dầu.`
+    : `Hãy viết Tóm tắt Cuối ngày (${formatDate(now)} - 22:00) trong 4-5 gạch đầu dòng tiếng Việt tổng kết cả ngày dựa trên:\n` +
+      `1) Các sự kiện đã xảy ra trong ngày:\n${intradayList || 'Không có sự kiện đột biến'}\n` +
+      `2) Trạng thái Tài chính / Vĩ mô / OSINT cuối ngày: ${JSON.stringify(snap).slice(0, 2800)}\n` +
+      `Tổng hợp diễn biến nổi bật nhất trong ngày và điều cần theo dõi qua đêm.`;
 
-  const summary = await ai.askAI('system:briefing', prompt, {
-    systemInstruction: 'Bạn là biên tập viên bản tin sáng của HUMANITY-WATCH. Viết súc tích, rõ ràng, chuyên nghiệp.',
+  const summary = await ai.askAI(`system:briefing:${slot}`, prompt, {
+    systemInstruction: 'Bạn là biên tập viên bản tin đầu/cuối ngày của HUMANITY-WATCH. Viết súc tích, rõ ràng, chuyên nghiệp.',
   });
 
+  const title = isMorning
+    ? `🌅 TÓM TẮT ĐẦU NGÀY (${formatDate(now)} • 08:00)`
+    : `🌙 TÓM TẮT CUỐI NGÀY (${formatDate(now)} • 22:00)`;
   const embed = new EmbedBuilder()
-    .setColor(0x3498db)
-    .setTitle(`🌅 BẢN TIN SÁNG HUMANITY-WATCH (${formatDate(now)})`)
+    .setColor(isMorning ? 0x3498db : 0x5865f2)
+    .setTitle(title)
     .setDescription(String(summary).slice(0, 4000))
-    .setFooter({ text: 'HUMANITY-WATCH • Daily 08:00 AI Briefing' })
+    .setFooter({ text: `HUMANITY-WATCH • ${isMorning ? 'Morning' : 'Evening'} Briefing` })
     .setTimestamp();
 
-  const alertChannel = await client.channels.fetch(CHANNELS.ALERTS).catch(() => null);
-  if (alertChannel) {
-    await alertChannel.send({ embeds: [embed] }).catch(() => {});
+  const targetId = CHANNELS.DAILY_BRIEFING || CHANNELS.ALERTS;
+  const briefingChannel = await client.channels.fetch(targetId).catch(() => null);
+  if (briefingChannel) {
+    await briefingChannel.send({ embeds: [embed] }).catch(e => console.error('Daily briefing Discord error:', e.message));
   }
-  await sendTelegramAlerts([{
-    eventId: `briefing:${dateKey}`,
-    key: `briefing:${dateKey}`,
-    severity: 1,
-    text: `🌅 **BẢN TIN SÁNG (${formatDate(now)})**\n\n${summary}`,
-  }]).catch(() => {});
+  await syncBriefingToTelegram(`briefing_${slot}:${dateKey}`, title, String(summary), false).catch(() => {});
 
-  await saveFinanceSnapshot('briefing:daily', { dateKey }).catch(() => {});
+  await saveFinanceSnapshot(snapKey, { done: true, at: Date.now() }).catch(() => {});
   return true;
 }
 

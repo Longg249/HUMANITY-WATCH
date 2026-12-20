@@ -19,6 +19,7 @@ function getTelegramConfig(slotGroup = 'default') {
     alerts: process.env.TG_CHAT_ALERTS,
     osint_feed: process.env.TG_CHAT_OSINT,
     bot_status: process.env.TG_CHAT_STATUS,
+    briefing: process.env.TG_CHAT_BRIEFING,
   };
   const topicMap = {
     finance: process.env.TG_TOPIC_FINANCE,
@@ -29,6 +30,7 @@ function getTelegramConfig(slotGroup = 'default') {
     alerts: process.env.TG_TOPIC_ALERTS,
     osint_feed: process.env.TG_TOPIC_OSINT,
     bot_status: process.env.TG_TOPIC_STATUS || '',
+    briefing: process.env.TG_TOPIC_BRIEFING || '95',
   };
   const chatId = (chatMap[slotGroup] || baseChatId || '').trim();
   const rawTopic = (topicMap[slotGroup] || '').trim();
@@ -228,6 +230,27 @@ async function syncWeeklyStatsToTelegram(statsEmbed) {
   });
 }
 
+async function syncBriefingToTelegram(slotKey, title, markdownBody, upsert = true) {
+  const { token, chatId, threadId } = getTelegramConfig('briefing');
+  if (!token || !chatId) return null;
+  const html = `<b>${escapeHtml(title)}</b>\n\n${discordToTelegramHtml(markdownBody)}`.slice(0, 4050);
+  if (upsert) {
+    return upsertTelegramSlot(slotKey, html, 'briefing', 'summary', false).catch(err => {
+      console.error('Telegram briefing error:', err.response?.data?.description || err.message);
+    });
+  }
+  const payload = {
+    chat_id: chatId,
+    text: html,
+    parse_mode: 'HTML',
+    disable_web_page_preview: true,
+  };
+  if (threadId) payload.message_thread_id = threadId;
+  return callTelegram(token, 'sendMessage', payload).catch(err => {
+    console.error('Telegram briefing send error:', err.response?.data?.description || err.message);
+  });
+}
+
 function startTelegramCallbackListener(dataStore) {
   const { token } = getTelegramConfig();
   if (!token) return () => {};
@@ -397,5 +420,6 @@ module.exports = {
   syncFinanceToTelegram,
   syncStatusToTelegram,
   syncWeeklyStatsToTelegram,
+  syncBriefingToTelegram,
   startTelegramCallbackListener,
 };
